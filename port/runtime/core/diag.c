@@ -555,12 +555,13 @@ void khdays_diag_callers(char *out, int size, int skip)
 #else
 #include <dlfcn.h>
 #include <signal.h>
-#include <ucontext.h>
 #include <unistd.h>
 #include <unwind.h>
 #include <pthread.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
+#include "../../host/posix/registers.h"
+#include "../../host/posix/ps5.h"
 
 /* The handlers before the crash report's (the system's, which writes the tombstone): the crash goes on
  * to them once reported. */
@@ -613,7 +614,6 @@ static void print_frames(void *const *frames, int count)
     fflush(stderr);
 }
 
-#if defined(__aarch64__)
 /* One frame of a crash's chain in the log: its library and the offset in it (what llvm-addr2line takes, the
  * library's own symbols being stripped from the app's copy), and the function's name when one is known. */
 static void log_crash_frame(int depth, uintptr_t address)
@@ -634,18 +634,35 @@ static void log_crash_frame(int depth, uintptr_t address)
  * process_vm_readv only under _GNU_SOURCE), so safe in a signal handler. */
 static int read_safely(uintptr_t address, void *out, size_t bytes)
 {
+#if defined(__FreeBSD__)
+    /* the PS5 has no such call: a pipe the kernel copies the bytes through, which refuses a bad address */
+    int ends[2];
+    int whole;
+    if (pipe(ends) != 0) {
+        return 0;
+    }
+    whole = write(ends[1], (const void *)address, bytes) == (ssize_t)bytes && read(ends[0], out, bytes) == (ssize_t)bytes;
+    close(ends[0]);
+    close(ends[1]);
+    return whole;
+#else
     struct iovec local = {out, bytes};
     struct iovec remote = {(void *)address, bytes};
     return syscall(SYS_process_vm_readv, getpid(), &local, 1L, &remote, 1L, 0L) == (long)bytes;
+#endif
 }
 
 /* A saved return address without its pointer authentication code (the bits above the address that a CPU with
  * PAC signs it with): xpaclri, a no-op on CPUs without. */
 static uintptr_t strip_pac(uintptr_t address)
 {
+#if defined(__aarch64__)
     register uintptr_t x30 __asm__("x30") = address;
     __asm__("hint #7" : "+r"(x30));
     return x30;
+#else
+    return address;
+#endif
 }
 
 /* The crashed thread's frame chain into the session log, as print_frame_chain does (on whichever stack it ran:
@@ -668,24 +685,26 @@ static void log_crash_chain(uintptr_t pc, uintptr_t lr, uintptr_t fp)
         fp = record[0];
     }
 }
-#endif
 
 static void on_crash(int signal_number, siginfo_t *info, void *context_pointer)
 {
     const ucontext_t *context = (const ucontext_t *)context_pointer;
-#if defined(__aarch64__)
-    const uintptr_t pc = (uintptr_t)context->uc_mcontext.pc;
-    const uintptr_t lr = (uintptr_t)context->uc_mcontext.regs[30];
-#else
-    const uintptr_t pc = 0, lr = 0;
-    (void)context;
-#endif
+    const uintptr_t pc = KHDAYS_REGISTER_PC(context), lr = KHDAYS_REGISTER_LR(context);
+    if (signal_number != SIGABRT && khdays_heaps_commit(info->si_addr)) {
+        return; /* the game's heaps' first touch of a page */
+    }
     khdays_log("crash: signal %d at %p (%s), address %p, called from %p (%s)", signal_number, (void *)pc,
                symbol_name((const void *)pc), info->si_addr, (void *)lr, symbol_name((const void *)lr));
-#if defined(__aarch64__)
-    log_crash_chain(pc, lr, (uintptr_t)context->uc_mcontext.regs[29]);
-#endif
+    log_crash_chain(pc, lr, KHDAYS_REGISTER_FP(context));
     khdays_log_close();
+#if defined(__PROSPERO__)
+    {
+        static char text[160];
+        snprintf(text, sizeof(text), "crashed: signal %d at +0x%lx, address %p; see log.txt", signal_number,
+                 (unsigned long)(pc - (uintptr_t)khdays_ps5_image()), info->si_addr);
+        khdays_ps5_notify(text);
+    }
+#endif
     fprintf(stderr, "khdays-native: signal %d at %p (%s), address %p, called from %p (%s)\n", signal_number,
             (void *)pc, symbol_name((const void *)pc), info->si_addr, (void *)lr, symbol_name((const void *)lr));
     if (pc >= 0x01ff8000 && pc < 0x0b000000) {
@@ -749,12 +768,7 @@ static void on_stall_signal(int signal_number, siginfo_t *info, void *context_po
     const ucontext_t *context = (const ucontext_t *)context_pointer;
     (void)signal_number;
     (void)info;
-#if defined(__aarch64__)
-    print_frame_chain((uintptr_t)context->uc_mcontext.pc, (uintptr_t)context->uc_mcontext.regs[30],
-                      (uintptr_t)context->uc_mcontext.regs[29]);
-#else
-    (void)context;
-#endif
+    print_frame_chain(KHDAYS_REGISTER_PC(context), KHDAYS_REGISTER_LR(context), KHDAYS_REGISTER_FP(context));
 }
 
 static void *watchdog(void *parameter)
@@ -780,8 +794,13 @@ static void *watchdog(void *parameter)
         }
     }
     {
-        /* where each of the game's threads stopped: the switch's frame (context_arm64.S) holds its x29
-         * at +80 and its x30 at +88 */
+        /* where each of the game's threads stopped: the switch's frame (context_arm64.S, context_x86_64.S)
+         * holds its frame pointer and its return address */
+#if defined(__aarch64__)
+        enum { frame_pointer_at = 80, return_at = 88 };
+#else
+        enum { frame_pointer_at = 48, return_at = 56 };
+#endif
         unsigned int contexts[32];
         KhdaysContext *running[32];
         const int n = khdays_threads_list(contexts, running, 32);
@@ -791,8 +810,8 @@ static void *watchdog(void *parameter)
                 continue;
             }
             fprintf(stderr, "thread of context %08x stopped in:\n", contexts[i]);
-            print_frame_chain(*(const uintptr_t *)(frame + 88), *(const uintptr_t *)(frame + 88),
-                              *(const uintptr_t *)(frame + 80));
+            print_frame_chain(*(const uintptr_t *)(frame + return_at), *(const uintptr_t *)(frame + return_at),
+                              *(const uintptr_t *)(frame + frame_pointer_at));
         }
     }
     fflush(stderr);
@@ -1024,6 +1043,11 @@ static void check_update(intptr_t fn, intptr_t next)
 #else
     {
         /* code of the module this file is in */
+#if defined(__PROSPERO__)
+        if (khdays_ps5_is_code((const void *)next)) { /* its dladdr walks every symbol */
+            return;
+        }
+#endif
         Dl_info own, at;
         if (dladdr((const void *)check_update, &own) && dladdr((const void *)next, &at) &&
             own.dli_fbase == at.dli_fbase) {

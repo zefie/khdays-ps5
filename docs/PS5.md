@@ -1,0 +1,55 @@
+# The PS5 port: state and next steps
+
+Status on 2026-12-24: builds for the PS5 and plays on x86-64 Linux. **Nothing has been run on a console yet.**
+Personal project, not for release. No ROM or game data is in the repository: `data/`, `build/`, `saves/` and
+`*.nds` are ignored, and data is extracted from the user's own ROM. The compiled program does contain code
+derived from the decompilation.
+
+## Build
+
+    python3 port/tools/build_ps5.py --rom GAME.nds        # both console folders, in build/ps5/
+    python3 port/tools/build_ps5.py --linux --rom GAME.nds # build/port/obj-linux/khdays-native, run from the root
+    ... --skip-prepare                                     # the sources in build/port/gen-ps5 are already made
+
+Needs `/opt/ps5-payload-sdk` (or `PS5_PAYLOAD_SDK`), clang, cmake and ninja. The SDK must be recent enough for the
+console's firmware (its crt has a firmware table). The first run downloads PacBrew v0.41.1 for `libvulkan.so.1`.
+After editing a driver in `port/third_party/sdl/ps5`, delete `build/port/obj-ps5/_deps/sdl3-src` and
+`sdl3-subbuild`; the build does not notice the edit otherwise.
+
+## The parts
+
+- `port/cmake/ps5.cmake`: toolchain, calling clang directly (the SDK's wrapper is slow over 25,000 files).
+- `port/tools/references/preprocess.py`: clang in place of MSVC's preprocessor off Windows.
+- `port/host/app/context_x86_64.S`: the threads' switch (the console refuses ucontext).
+- `port/host/posix/ps5.c`: working folder, `log.txt`, notifications, `environment.txt` (NAME=value lines).
+- `port/host/posix/registers.h`: registers in a signal's frame, for both layouts seen on the PS5.
+- `port/runtime/core/memory_posix.c`: the heaps' 1.5 GB committed on first touch
+  (`KHDAYS_HEAPS_ON_DEMAND=1` does the same on Linux).
+- `port/third_party/sdl/ps5`, `ps5.patch`: SDL3 video (Vulkan through RADV, or a window surface drawn by the CPU
+  through VideoOut), audio, pad and file drivers.
+- `port/tools/ps5_test`: the console test.
+
+The WebTV_NXT PS5 port was the reference for start, logging, crash and display on firmware 14.10.
+
+## Tested on Linux (software Vulkan, no display, sound or pad)
+
+- Story: title, New Game, opening movie, to the next day. Mission mode: a mission, movement, room changes.
+  The game's reset back to the title. No crash; the longest run was just under three minutes. Combat not tested.
+- 60 fps: the logic runs at about 30 and pictures are interpolated in between (on by default). With the CPU drawing,
+  about 86 pictures a second in menus and 34 in the field, so 60 in the field is not shown yet.
+- The console test's portable parts, its Vulkan part included.
+
+## Not known
+
+- Whether RADV works on firmware 14.10. The game cannot draw without it.
+- Everything only the console can show: the SDL drivers, `shm_open` (a file is the fallback), memory on demand
+  by signal, speed.
+
+## Next
+
+1. Copy `build/ps5/khdays-test` to `/data/homebrew/khdays-test`, start it from the patched websrv: colour bars, a
+   moving box, about 60 fps, Cross for a tone, Options to end.
+2. If that works, again with Triangle: Vulkan, red, green, blue for about 5 seconds. This is the step that could
+   freeze the console. No other game open, USB drives unplugged, not in the same boot as the dumper.
+3. Read its `log.txt`: the last line names the step it stopped at.
+4. Only then `build/ps5/khdays` to `/data/homebrew/khdays`; its log is `log.txt` too.

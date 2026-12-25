@@ -253,8 +253,8 @@ private:
                     fail("invalid JSON exponent");
             }
             if (fractional) {
-#if defined(__ANDROID__)
-                // strtod: Android's libc++ has no floating-point from_chars, and its C library's numbers are always
+#if defined(__ANDROID__) || defined(__PROSPERO__)
+                // strtod: the libc++ of Android and of the PS5 SDK has no floating-point from_chars, and its C library's numbers are always
                 // read with a point
                 const std::string digits(text_.data() + begin, text_.data() + pos_);
                 char *end = nullptr;

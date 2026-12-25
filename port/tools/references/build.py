@@ -63,7 +63,7 @@ def _init(cache: str, tools: str, arch: str, routes: bool = True):
     import build as native_build
     from .preprocess import Flags, compiler
 
-    _env = native_build.msvc_env(arch)  # preprocessed as that compiler sees it
+    _env = native_build.msvc_env(arch) if os.name == "nt" else dict(os.environ)  # preprocessed as that compiler sees it
     _cl = compiler(_env)
     _flags = Flags.game_side()
     _routes = routes

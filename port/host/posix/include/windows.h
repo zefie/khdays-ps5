@@ -7,6 +7,9 @@
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
+#if defined(__FreeBSD__)
+#include <pthread_np.h>
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -61,21 +64,55 @@ typedef unsigned char BOOLEAN;
 
 /* Slim reader/writer locks: a recursive mutex, shared or exclusive alike (a condition variable waits
  * on it, and a reader may take it again) */
-typedef pthread_mutex_t SRWLOCK;
-#define SRWLOCK_INIT PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP
-static inline void InitializeSRWLock(SRWLOCK *lock)
+static inline void khdays_recursive_mutex(pthread_mutex_t *mutex)
 {
     pthread_mutexattr_t attributes;
     pthread_mutexattr_init(&attributes);
     pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(lock, &attributes);
+    pthread_mutex_init(mutex, &attributes);
     pthread_mutexattr_destroy(&attributes);
 }
-#define AcquireSRWLockExclusive(lock) pthread_mutex_lock(lock)
-#define ReleaseSRWLockExclusive(lock) pthread_mutex_unlock(lock)
-#define AcquireSRWLockShared(lock) pthread_mutex_lock(lock)
-#define ReleaseSRWLockShared(lock) pthread_mutex_unlock(lock)
-#define TryAcquireSRWLockExclusive(lock) (pthread_mutex_trylock(lock) == 0)
+#if defined(__FreeBSD__)
+/* The PS5's threads have no static initializer for a recursive mutex: made by its first use. */
+typedef struct {
+    int state; /* 0 not made, 1 being made, 2 made */
+    pthread_mutex_t mutex;
+} SRWLOCK;
+#define SRWLOCK_INIT {0, NULL}
+static inline pthread_mutex_t *khdays_lock_mutex(SRWLOCK *lock)
+{
+    int state = __atomic_load_n(&lock->state, __ATOMIC_ACQUIRE);
+    while (state != 2) {
+        int expected = 0;
+        if (__atomic_compare_exchange_n(&lock->state, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            khdays_recursive_mutex(&lock->mutex);
+            __atomic_store_n(&lock->state, 2, __ATOMIC_RELEASE);
+            break;
+        }
+        sched_yield(); /* another thread makes it */
+        state = __atomic_load_n(&lock->state, __ATOMIC_ACQUIRE);
+    }
+    return &lock->mutex;
+}
+static inline void InitializeSRWLock(SRWLOCK *lock)
+{
+    khdays_recursive_mutex(&lock->mutex);
+    __atomic_store_n(&lock->state, 2, __ATOMIC_RELEASE);
+}
+#else
+typedef pthread_mutex_t SRWLOCK;
+#define SRWLOCK_INIT PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP
+#define khdays_lock_mutex(lock) (lock)
+static inline void InitializeSRWLock(SRWLOCK *lock)
+{
+    khdays_recursive_mutex(lock);
+}
+#endif
+#define AcquireSRWLockExclusive(lock) pthread_mutex_lock(khdays_lock_mutex(lock))
+#define ReleaseSRWLockExclusive(lock) pthread_mutex_unlock(khdays_lock_mutex(lock))
+#define AcquireSRWLockShared(lock) pthread_mutex_lock(khdays_lock_mutex(lock))
+#define ReleaseSRWLockShared(lock) pthread_mutex_unlock(khdays_lock_mutex(lock))
+#define TryAcquireSRWLockExclusive(lock) (pthread_mutex_trylock(khdays_lock_mutex(lock)) == 0)
 
 /* Condition variables, over those locks */
 typedef pthread_cond_t CONDITION_VARIABLE;
@@ -89,7 +126,7 @@ static inline BOOL SleepConditionVariableSRW(CONDITION_VARIABLE *variable, SRWLO
     struct timespec until;
     (void)flags;
     if (milliseconds == INFINITE) {
-        return pthread_cond_wait(variable, lock) == 0;
+        return pthread_cond_wait(variable, khdays_lock_mutex(lock)) == 0;
     }
     clock_gettime(CLOCK_REALTIME, &until);
     until.tv_sec += (time_t)(milliseconds / 1000u);
@@ -98,7 +135,7 @@ static inline BOOL SleepConditionVariableSRW(CONDITION_VARIABLE *variable, SRWLO
         until.tv_sec += 1;
         until.tv_nsec -= 1000000000L;
     }
-    return pthread_cond_timedwait(variable, lock, &until) == 0;
+    return pthread_cond_timedwait(variable, khdays_lock_mutex(lock), &until) == 0;
 }
 
 /* One-time initialization */
@@ -126,6 +163,8 @@ static inline BOOL InitOnceExecuteOnce(PINIT_ONCE once, PINIT_ONCE_FN function, 
 
 #if defined(__aarch64__)
 #define YieldProcessor() __asm__ __volatile__("yield")
+#elif defined(__x86_64__)
+#define YieldProcessor() __asm__ __volatile__("pause")
 #else
 #define YieldProcessor() ((void)0)
 #endif
@@ -195,7 +234,11 @@ BOOL CloseHandle(HANDLE handle);
 
 static inline DWORD GetCurrentThreadId(void)
 {
+#if defined(__FreeBSD__) /* the PS5 */
+    return (DWORD)pthread_getthreadid_np();
+#else
     return (DWORD)gettid();
+#endif
 }
 static inline DWORD GetCurrentProcessId(void)
 {
@@ -320,6 +363,11 @@ typedef struct MEMORYSTATUSEX {
 } MEMORYSTATUSEX;
 static inline BOOL GlobalMemoryStatusEx(MEMORYSTATUSEX *status)
 {
+#ifndef _SC_AVPHYS_PAGES
+    /* FreeBSD's sysconf has no count of the free pages: not known */
+    (void)status;
+    return 0;
+#else
     const long pages = sysconf(_SC_AVPHYS_PAGES), all = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
     if (pages < 0 || all < 0 || size < 0) {
         return 0;
@@ -327,6 +375,7 @@ static inline BOOL GlobalMemoryStatusEx(MEMORYSTATUSEX *status)
     status->ullTotalPhys = (ULONGLONG)all * (ULONGLONG)size;
     status->ullAvailPhys = (ULONGLONG)pages * (ULONGLONG)size;
     return 1;
+#endif
 }
 
 #endif

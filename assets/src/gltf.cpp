@@ -73,6 +73,14 @@ struct Json final {
     std::vector<Json> items;
     std::vector<std::pair<std::string, Json>> members;
 
+    // made below, where Json is complete: libstdc++'s pair cannot be of a type still being defined
+    Json();
+    Json(const Json&);
+    Json(Json&&) noexcept;
+    Json& operator=(const Json&);
+    Json& operator=(Json&&) noexcept;
+    ~Json();
+
     const Json* get(const char* key) const {
         for (const auto& [name, value] : members) {
             if (name == key) {
@@ -85,6 +93,12 @@ struct Json final {
         return kind == Kind::boolean && boolean;
     }
 };
+Json::Json() = default;
+Json::Json(const Json&) = default;
+Json::Json(Json&&) noexcept = default;
+Json& Json::operator=(const Json&) = default;
+Json& Json::operator=(Json&&) noexcept = default;
+Json::~Json() = default;
 
 class JsonReader final {
 public:

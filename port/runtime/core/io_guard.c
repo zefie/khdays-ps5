@@ -16,8 +16,8 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ucontext.h>
 #include <unistd.h>
+#include "../../host/posix/registers.h"
 #endif
 
 static int is_io(u32 address)
@@ -158,15 +158,11 @@ static struct sigaction previous;
 static void io_guard(int signal_number, siginfo_t *info, void *context_pointer)
 {
     const ucontext_t *context = (const ucontext_t *)context_pointer;
-#if defined(__aarch64__)
-    const void *site = (const void *)context->uc_mcontext.pc;
-    /* ESR's WnR bit (in the fault's record, when the kernel gives it) says a write; else "reaches" */
-    const char *access = "reaches";
-#else
-    const void *site = NULL;
-    const char *access = "reaches";
-    (void)context;
-#endif
+    const void *site = (const void *)KHDAYS_REGISTER_PC(context);
+    const char *access = "reaches"; /* a read or a write: the signal alone does not say */
+    if (khdays_heaps_commit(info->si_addr)) {
+        return; /* the game's heaps' first touch of a page */
+    }
     judge((const unsigned char *)info->si_addr, site, access);
     /* not the guard's: the handler before it, or the system's on the fault taken again */
     if (previous.sa_flags & SA_SIGINFO) {
@@ -189,5 +185,9 @@ void khdays_io_guard_init(void)
     action.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigemptyset(&action.sa_mask);
     sigaction(SIGSEGV, &action, &previous);
+#if defined(__FreeBSD__)
+    /* the PS5's kernel gives a protected page's fault as SIGBUS */
+    sigaction(SIGBUS, &action, NULL);
+#endif
 }
 #endif

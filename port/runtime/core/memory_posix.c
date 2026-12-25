@@ -21,8 +21,17 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-#ifndef MAP_FIXED_NOREPLACE
+#if defined(__FreeBSD__) /* the PS5 */
+#define MAP_FIXED_NOREPLACE (MAP_FIXED | MAP_EXCL)
+#ifndef MAP_NORESERVE
+#define MAP_NORESERVE 0 /* a private mapping takes no memory before it is touched, whatever is asked */
+#endif
+#elif !defined(MAP_FIXED_NOREPLACE)
 #define MAP_FIXED_NOREPLACE 0x100000
+#endif
+
+#ifndef MAP_NOSYNC
+#define MAP_NOSYNC 0 /* FreeBSD's: a view's writes are not written out to its file in the background */
 #endif
 
 #define MAIN_RAM_SIZE 0x400000u
@@ -66,7 +75,7 @@ static int plain(const char *what, unsigned address, unsigned size)
 
 static int view(int file, const char *what, unsigned address, unsigned offset, unsigned size)
 {
-    if (mmap(at(address), size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, file, (off_t)offset) !=
+    if (mmap(at(address), size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED | MAP_NOSYNC, file, (off_t)offset) !=
         at(address)) {
         return fail(what, address);
     }
@@ -156,35 +165,89 @@ static void window_stack_release(void *stack, size_t size)
     ++returned_count;
 }
 
-/* The game's heaps: reserved without memory; the kernel gives a page its memory on first touch. */
+/* The game's heaps, 1.5 GB of addresses. Linux gives a page its memory on first touch, so there they are
+ * mapped at once. The PS5 takes private memory from a small pool of the process's: there (and with
+ * KHDAYS_HEAPS_ON_DEMAND=1, to test it) they are held inaccessible and the fault handlers give a granule its
+ * memory when it is first touched, as memory.c does on Windows. The kernel does not do so for a buffer it
+ * is given: a file is not to be read straight into the heaps. */
+#define HEAPS_GRANULES ((KHDAYS_HEAPS_END - KHDAYS_HEAPS_BASE) / GRANULE)
+enum { UNTOUCHED, BEING_GIVEN, GIVEN };
+static unsigned char heaps_state[HEAPS_GRANULES]; /* atomic */
+static unsigned heaps_given;                      /* atomic: granules */
+static int heaps_on_demand;
+
 unsigned long long khdays_heaps_committed(void)
 {
-    /* the kernel does not say per range without a walk of /proc; the report shows 0 */
-    return 0;
+    /* mapped at once, the kernel does not say per range without a walk of /proc: the report shows 0 */
+    return (unsigned long long)__atomic_load_n(&heaps_given, __ATOMIC_RELAXED) * GRANULE;
 }
 
 int khdays_heaps_touched(KhdaysRef reference, unsigned *rest)
 {
+    const unsigned offset = reference - KHDAYS_HEAPS_BASE;
+    if (heaps_on_demand) {
+        *rest = GRANULE - offset % GRANULE;
+        return __atomic_load_n(&heaps_state[offset / GRANULE], __ATOMIC_ACQUIRE) == GIVEN;
+    }
     /* a page the game never touched reads as zeros and is given no memory by being read: every page
      * can be read, one page at a time */
-    const unsigned page = 4096u;
-    *rest = page - (reference - KHDAYS_HEAPS_BASE) % page;
+    *rest = 4096u - offset % 4096u;
+    return 1;
+}
+
+/* In a signal handler: system calls and atomics alone. */
+int khdays_heaps_commit(const void *address)
+{
+    const unsigned char *host = (const unsigned char *)address;
+    unsigned char state = UNTOUCHED;
+    unsigned n;
+    if (!heaps_on_demand || khdays_window == NULL || host < at(KHDAYS_HEAPS_BASE) || host >= at(KHDAYS_HEAPS_END)) {
+        return 0;
+    }
+    n = (unsigned)(host - at(KHDAYS_HEAPS_BASE)) / GRANULE;
+    if (!__atomic_compare_exchange_n(&heaps_state[n], &state, BEING_GIVEN, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        /* another thread's: once it is there the access is taken again */
+        while (__atomic_load_n(&heaps_state[n], __ATOMIC_ACQUIRE) == BEING_GIVEN) {
+            usleep(10);
+        }
+        return 1;
+    }
+    if (mprotect(at(KHDAYS_HEAPS_BASE + n * GRANULE), GRANULE, PROT_READ | PROT_WRITE) != 0) {
+        static const char text[] = "memory: the system refused the game's heaps more memory\n";
+        (void)!write(STDERR_FILENO, text, sizeof(text) - 1);
+        __atomic_store_n(&heaps_state[n], UNTOUCHED, __ATOMIC_RELEASE);
+        return 0; /* goes on as a crash, with its report */
+    }
+    __atomic_fetch_add(&heaps_given, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&heaps_state[n], GIVEN, __ATOMIC_RELEASE);
+    return 1;
+}
+
+static int reserve_heaps(void)
+{
+#if defined(__FreeBSD__)
+    heaps_on_demand = 1;
+#else
+    const char *asked = getenv("KHDAYS_HEAPS_ON_DEMAND");
+    heaps_on_demand = asked != NULL && strcmp(asked, "1") == 0;
+#endif
+    memset(heaps_state, UNTOUCHED, sizeof(heaps_state));
+    heaps_given = 0;
+    if (mmap(at(KHDAYS_HEAPS_BASE), KHDAYS_HEAPS_END - KHDAYS_HEAPS_BASE,
+             heaps_on_demand ? PROT_NONE : PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) != at(KHDAYS_HEAPS_BASE)) {
+        return fail("the game's heaps", KHDAYS_HEAPS_BASE);
+    }
     return 1;
 }
 
 void khdays_heaps_reset(void)
 {
-    /* given back: the next touch reads zeros, as a decommitted range recommitted does on Windows */
-    madvise(at(KHDAYS_HEAPS_BASE), KHDAYS_HEAPS_END - KHDAYS_HEAPS_BASE, MADV_DONTNEED);
-}
-
-static int reserve_heaps(void)
-{
-    if (mmap(at(KHDAYS_HEAPS_BASE), KHDAYS_HEAPS_END - KHDAYS_HEAPS_BASE, PROT_READ | PROT_WRITE,
-             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) != at(KHDAYS_HEAPS_BASE)) {
-        return fail("the game's heaps", KHDAYS_HEAPS_BASE);
+    /* given back: the next touch reads zeros, as a decommitted range recommitted does on Windows. Mapped
+     * anew: madvise's MADV_DONTNEED empties a page on Linux alone, on FreeBSD (the PS5) it keeps it. */
+    if (!reserve_heaps()) {
+        abort(); /* the range is gone: nothing can run on */
     }
-    return 1;
 }
 
 /* The window: the DS's own addresses held first, then the window reserved inaccessible as one range. */
@@ -207,7 +270,17 @@ static int reserve_window(void)
 /* Main RAM's memory, shared by its views: a memory file. */
 static int main_ram_file(void)
 {
-#if defined(SYS_memfd_create)
+#if defined(__FreeBSD__)
+    int file = shm_open(SHM_ANON, O_RDWR, 0600);
+    if (file < 0) {
+        /* refused: a file of the port's own folder, without a name once open */
+        fprintf(stderr, "memory map: no anonymous memory file (%s), main RAM from a file\n", strerror(errno));
+        file = open("main-ram.tmp", O_RDWR | O_CREAT | O_TRUNC, 0600);
+        if (file >= 0) {
+            unlink("main-ram.tmp");
+        }
+    }
+#elif defined(SYS_memfd_create)
     const int file = (int)syscall(SYS_memfd_create, "khdays-main-ram", 0);
 #else
     const int file = -1;

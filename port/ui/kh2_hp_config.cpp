@@ -104,8 +104,8 @@ class Reader {
             while (digit())
                 ++at;
         }
-#if defined(__ANDROID__)
-        // strtod: Android's libc++ has no floating-point from_chars, and its C library's numbers are always the C locale's
+#if defined(__ANDROID__) || defined(__PROSPERO__)
+        // strtod: the libc++ of Android and of the PS5 SDK has no floating-point from_chars, and its C library's numbers are always the C locale's
         const std::string digits(text.data() + start, text.data() + at);
         char *end = nullptr;
         const double n = std::strtod(digits.c_str(), &end);

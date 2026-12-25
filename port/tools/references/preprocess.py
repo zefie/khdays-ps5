@@ -5,6 +5,7 @@ parser; of the pragmas, pack and optimize stay.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -42,6 +43,10 @@ class Flags:
     def arguments(self) -> list[str]:
         return [f"/I{p}" for p in self.includes] + [f"/D{d}" for d in self.defines] + [f"/FI{p}" for p in self.forced]
 
+    def gnu_arguments(self) -> list[str]:
+        args = [f"-I{p}" for p in self.includes] + [f"-D{d}" for d in self.defines]
+        return args + [a for p in self.forced for a in ("-include", str(p))]
+
 
 PRAGMA = re.compile(r"^[ \t]*#[ \t]*pragma\b(?![ \t]+(?:pack|optimize)\b).*$", re.M)
 DECLSPEC = re.compile(r"__declspec\s*\(\s*\w+(?:\s*\([^)]*\))?\s*\)")
@@ -65,7 +70,25 @@ class PreprocessError(Exception):
     pass
 
 
+# clang's line markers (`# 12 "file" 1 3`), written as MSVC's `#line 12 "file"`; the ones that name no
+# file (<built-in>, <command line>) dropped
+GNU_MARKER = re.compile(r'^# (\d+) "((?:[^"\\]|\\.)*)"[ \d]*$', re.M)
+
+
+def msvc_markers(text: str) -> str:
+    return GNU_MARKER.sub(lambda m: "" if m[2].startswith("<") else f'#line {m[1]} "{m[2]}"', text)
+
+
+def is_clang(program: str) -> bool:
+    return "clang" in Path(program).name.lower() and "clang-cl" not in Path(program).name.lower()
+
+
 def compiler(env: dict[str, str]) -> str:
+    if os.name != "nt":
+        clang = shutil.which(os.environ.get("KHDAYS_CPP", "clang"))
+        if clang is None:
+            raise PreprocessError("no clang to preprocess with (KHDAYS_CPP names another)")
+        return clang
     cl = shutil.which("cl", path=env.get("PATH") or env.get("Path"))
     if cl is None:
         raise PreprocessError("no cl in the Visual Studio environment")
@@ -76,6 +99,11 @@ def preprocess(source: Path, flags: Flags, env: dict[str, str], cl: str | None =
     """`source` preprocessed (line markers kept), in ISO C's dialect -- or as
     the preprocessor wrote it, `raw`."""
     args = [cl or compiler(env), "/nologo", "/E", "/Zp4"] + flags.arguments()
+    clang = is_clang(args[0])
+    if clang:
+        # no header but the decomp's and compat/include's: the host's C library is not the game's
+        args = [args[0], "-E", "-x", "c", "-std=gnu17", "-nostdinc", "-fms-extensions", "-fdeclspec", "-w"]
+        args += flags.gnu_arguments()
     if source.suffix == ".cpp":
         raise PreprocessError(f"{source}: C++ is not the type pass's")
     r = subprocess.run(
@@ -83,4 +111,5 @@ def preprocess(source: Path, flags: Flags, env: dict[str, str], cl: str | None =
     )
     if r.returncode:
         raise PreprocessError(f"{source}: the preprocessor failed:\n{r.stderr.strip()[:2000]}")
-    return r.stdout if raw else iso_dialect(r.stdout)
+    text = msvc_markers(r.stdout) if clang else r.stdout
+    return text if raw else iso_dialect(text)

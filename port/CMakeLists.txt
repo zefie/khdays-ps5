@@ -34,8 +34,15 @@ include("${KHDAYS_GEN}/sources.cmake")
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "The native build is for 64-bit hosts: x64 Windows (port/build.py) or arm64 Android")
 endif()
-if(NOT WIN32 AND NOT ANDROID)
-    message(FATAL_ERROR "The native build is for x64 Windows (port/build.py) or arm64 Android (android/)")
+# x86-64 Linux: to work on the port without the console (port/tools/build_ps5.py --linux). PS5: set by the
+# payload SDK's toolchain file (port/tools/build_ps5.py).
+if(NOT WIN32 AND NOT ANDROID AND NOT PS5 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "The native build is for x64 Windows, arm64 Android, x86-64 Linux or the PS5")
+endif()
+if(ANDROID)
+    set(KHDAYS_CONTEXT_SWITCH host/app/context_arm64.S)
+else()
+    set(KHDAYS_CONTEXT_SWITCH host/app/context_x86_64.S)
 endif()
 
 # The compilers' flags, by what they are for. MSVC's: its own. Clang's (Android): the same choices in its
@@ -89,6 +96,9 @@ if(MSVC)
 endif()
 # The C library's portable functions (getenv, fopen, sscanf...), not MSVC's _s versions of them.
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_compile_definitions(_GNU_SOURCE) # gettid, dladdr and the recursive locks' initializer (Android's always has them)
+endif()
 
 # The window: SDL3, static.
 include(FetchContent)
@@ -98,6 +108,9 @@ if(ANDROID)
 else()
     set(SDL_SHARED OFF CACHE BOOL "" FORCE)
     set(SDL_STATIC ON CACHE BOOL "" FORCE)
+endif()
+if(PS5)
+    set(SDL_UNIX_CONSOLE_BUILD ON CACHE BOOL "" FORCE) # no X11 or Wayland to look for
 endif()
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
@@ -387,10 +400,11 @@ else()
     set(KHDAYS_PLATFORM_SOURCES
         runtime/core/memory_posix.c
         host/app/context_posix.c
-        host/app/context_arm64.S
+        ${KHDAYS_CONTEXT_SWITCH}
         host/app/files_posix.c
         host/net/net_posix.c
         host/posix/shim.c
+        host/posix/ps5.c
         host/posix/android_log.c
         host/android/bottom_screen.c)  # the lower screen on a second display
     if(ANDROID)
@@ -1021,10 +1035,31 @@ else()
         target_link_libraries(khdays-native PRIVATE mediandk) # MediaCodec (host/movies/movie_hd_android.c)
     endif()
     target_link_options(khdays-native PRIVATE -rdynamic -Wl,--allow-multiple-definition)
+    if(PS5)
+        # The console's own modules the SDL drivers call (third_party/sdl/ps5); the file is a payload an ELF
+        # loader starts, with RADV beside it as libvulkan.so.1 (port/tools/build_ps5.py)
+        target_link_libraries(khdays-native PRIVATE SceAudioOut SceVideoOut ScePad SceUserService SceSystemService)
+        set_target_properties(khdays-native PROPERTIES OUTPUT_NAME khdays SUFFIX .elf)
+    endif()
     if(ANDROID)
         target_link_libraries(khdays-native PRIVATE log android)
     endif()
     target_compile_options(khdays-ufbx PRIVATE ${KHDAYS_QUIET})
+endif()
+
+# What the port needs from the console, tried before the game is (tools/ps5_test); on Linux, what of it is not
+# the console's.
+if(NOT WIN32 AND NOT ANDROID)
+    add_executable(khdays-ps5-test EXCLUDE_FROM_ALL tools/ps5_test/ps5_test.c host/posix/ps5.c
+                   runtime/core/memory_posix.c host/app/context_posix.c ${KHDAYS_CONTEXT_SWITCH})
+    target_include_directories(khdays-ps5-test PRIVATE host/posix/include "${KHDAYS_GEN}")
+    target_link_libraries(khdays-ps5-test PRIVATE SDL3::SDL3 m)
+    target_compile_options(khdays-ps5-test PRIVATE $<$<COMPILE_LANGUAGE:C>:-fms-extensions> -fno-omit-frame-pointer)
+    target_link_options(khdays-ps5-test PRIVATE -rdynamic) # RADV takes kernel_mprotect from the program
+    if(PS5)
+        target_link_libraries(khdays-ps5-test PRIVATE SceAudioOut SceVideoOut ScePad SceUserService SceSystemService)
+        set_target_properties(khdays-ps5-test PROPERTIES OUTPUT_NAME khdays-test SUFFIX .elf)
+    endif()
 endif()
 
 # The tests and the quality tools: on Windows.

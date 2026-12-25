@@ -25,6 +25,7 @@
 #include "../../host/app/context.h"
 #include "../../host/app/instance.h"
 #include "../../host/app/host.h"
+#include "../../host/posix/ps5.h"
 
 #include <SDL3/SDL.h>
 #if defined(__ANDROID__)
@@ -286,12 +287,18 @@ static int safe_mode(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+#if defined(__PROSPERO__)
+    khdays_ps5_start(argc, argv);
+#endif
 #if defined(__ANDROID__)
     khdays_android_log_streams(); /* stderr into logcat: the port reports through it */
 #endif
     /* first: claim the DS's address ranges before anything else (the symbol handler, SDL) allocates
      * there */
     if (!khdays_memory_map()) {
+#if defined(__PROSPERO__)
+        khdays_ps5_notify("the console refused the game's memory; see log.txt");
+#endif
         return 1;
     }
     attach_parent_console();

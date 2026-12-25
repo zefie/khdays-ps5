@@ -1,5 +1,5 @@
-/* The contexts on POSIX for 64-bit ARM (context.h): the switch is the port's own code
- * (context_arm64.S); each context runs on a stack the port allocates, in the game's memory when the
+/* The contexts on POSIX for 64-bit ARM and x86-64 (context.h): the switch is the port's own code
+ * (context_arm64.S, context_x86_64.S); each context runs on a stack the port allocates, in the game's memory when the
  * runtime provides it. */
 #include "context.h"
 
@@ -9,19 +9,27 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#if !defined(__aarch64__)
-#error "context_posix.c: a switch for 64-bit ARM (context_arm64.S) only"
+#if !defined(__aarch64__) && !defined(__x86_64__)
+#error "context_posix.c: a switch for 64-bit ARM (context_arm64.S) and x86-64 (context_x86_64.S) only"
 #endif
 
 /* A context's stack: as much as a Windows build's main thread reserves, twice over for ARM's frames. */
 #define STACK_SIZE (2u << 20)
 #define GUARD_SIZE 0x10000u
 /* the frame khdays_context_jump saves (context_arm64.S) */
+#if defined(__x86_64__)
+#define FRAME_SIZE 64 /* rip at its top: the trampoline starts on an aligned stack */
+#define FRAME_MXCSR 0
+#define FRAME_X87 4
+#define FRAME_RBX 40
+#define FRAME_RIP 56
+#else
 #define FRAME_SIZE 176
 #define FRAME_X19 0
 #define FRAME_X29 80
 #define FRAME_X30 88
 #define FRAME_FPCR 160
+#endif
 
 struct KhdaysContext {
     void *sp;             /* its stack pointer where it stopped (khdays_context_jump) */
@@ -105,10 +113,17 @@ KhdaysContext *khdays_context_create(void (*entry)(void *argument), void *argume
      * which starts the context; x29 = 0 ends the frame chain. */
     frame = (unsigned char *)(((uintptr_t)(context->stack + context->size) & ~(uintptr_t)15) - FRAME_SIZE);
     memset(frame, 0, FRAME_SIZE);
+#if defined(__x86_64__)
+    *(uint32_t *)(frame + FRAME_MXCSR) = 0x1f80; /* round to nearest, no traps */
+    *(uint16_t *)(frame + FRAME_X87) = 0x037f;
+    *(uint64_t *)(frame + FRAME_RBX) = (uint64_t)(uintptr_t)context; /* rbp is 0: the frame chain ends */
+    *(uint64_t *)(frame + FRAME_RIP) = (uint64_t)(uintptr_t)khdays_context_trampoline;
+#else
     *(uint64_t *)(frame + FRAME_X19) = (uint64_t)(uintptr_t)context;
     *(uint64_t *)(frame + FRAME_X29) = 0;
     *(uint64_t *)(frame + FRAME_X30) = (uint64_t)(uintptr_t)khdays_context_trampoline;
     *(uint64_t *)(frame + FRAME_FPCR) = 0; /* round to nearest, no traps */
+#endif
     context->sp = frame;
     return context;
 }

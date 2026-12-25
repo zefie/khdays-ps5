@@ -30,6 +30,10 @@ int khdays_memory_map(void);
  * at the first boot (memory.c). */
 void khdays_heaps_reset(void);
 
+/* Off Windows, for the fault handlers: whether a fault at `address` was the heaps' first touch there, now
+ * given memory (memory_posix.c), so that the access is taken again. */
+int khdays_heaps_commit(const void *address);
+
 /* The main-RAM state the BIOS and firmware leave for the game (boot.c). */
 void khdays_boot_environment(void);
 

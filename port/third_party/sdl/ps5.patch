@@ -1,0 +1,221 @@
+diff -ruN a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -129,7 +129,7 @@
+ SDL_DetectCMakePlatform()
+ 
+ # Don't mistake macOS for unix
+-if(UNIX AND NOT ANDROID AND NOT APPLE AND NOT RISCOS)
++if(UNIX AND NOT ANDROID AND NOT APPLE AND NOT RISCOS AND NOT PS5)
+   set(UNIX_SYS ON)
+ else()
+   set(UNIX_SYS OFF)
+@@ -154,7 +154,7 @@
+   set(SDL_PTHREADS_DEFAULT OFF)
+ endif()
+ 
+-if(UNIX_SYS OR ANDROID)
++if(UNIX_SYS OR ANDROID OR PS5)
+   set(SDL_CLOCK_GETTIME_DEFAULT ON)
+ else()
+   set(SDL_CLOCK_GETTIME_DEFAULT OFF)
+@@ -207,7 +207,7 @@
+   set(SDL_SHARED_AVAILABLE OFF)
+ endif()
+ 
+-if(VITA OR PSP OR PS2 OR N3DS OR RISCOS OR NGAGE)
++if(VITA OR PSP OR PS2 OR PS5 OR N3DS OR RISCOS OR NGAGE)
+   set(SDL_SHARED_AVAILABLE OFF)
+ endif()
+ 
+@@ -1771,6 +1771,41 @@
+   CheckPTHREAD()
+   CheckLibUnwind()
+ 
++elseif(PS5)
++  # The PS5 (KHDAYS_PS5_PATCH_1): the drivers of port/third_party/sdl/ps5, FreeBSD's threads, clock and files.
++  set(SDL_AUDIO_DRIVER_PS5 1)
++  sdl_sources("${SDL3_SOURCE_DIR}/src/audio/ps5/SDL_ps5audio.c")
++  set(HAVE_SDL_AUDIO TRUE)
++
++  set(SDL_VIDEO_DRIVER_PS5 1)
++  set(SDL_VIDEO_VULKAN 1)
++  set(HAVE_VULKAN TRUE)
++  sdl_sources("${SDL3_SOURCE_DIR}/src/video/ps5/SDL_ps5video.c" "${SDL3_SOURCE_DIR}/src/video/ps5/SDL_ps5tilemap.c")
++  set(HAVE_SDL_VIDEO TRUE)
++
++  set(SDL_JOYSTICK_PS5 1)
++  sdl_sources("${SDL3_SOURCE_DIR}/src/joystick/ps5/SDL_ps5joystick.c")
++  set(HAVE_SDL_JOYSTICK TRUE)
++
++  set(SDL_FILESYSTEM_PS5 1)
++  sdl_sources("${SDL3_SOURCE_DIR}/src/filesystem/ps5/SDL_ps5filesystem.c")
++  set(HAVE_SDL_FILESYSTEM TRUE)
++  set(SDL_FSOPS_POSIX 1)
++  sdl_sources("${SDL3_SOURCE_DIR}/src/filesystem/posix/SDL_sysfsops.c")
++  set(HAVE_SDL_FSOPS TRUE)
++
++  set(SDL_TIME_UNIX 1)
++  sdl_glob_sources("${SDL3_SOURCE_DIR}/src/time/unix/*.c")
++  set(HAVE_SDL_TIME TRUE)
++  set(SDL_TIMER_UNIX 1)
++  sdl_glob_sources("${SDL3_SOURCE_DIR}/src/timer/unix/*.c")
++  set(HAVE_SDL_TIMERS TRUE)
++  set(HAVE_CLOCK_GETTIME 1)
++
++  CheckPTHREAD()
++
++  sdl_link_dependency(ps5 LIBS SceAudioOut SceVideoOut ScePad SceUserService SceSystemService)
++
+ elseif(UNIX AND NOT APPLE AND NOT RISCOS AND NOT HAIKU)
+ 
+   set(SDL_DISABLE_DLOPEN_NOTES TRUE)
+@@ -3435,7 +3470,7 @@
+     set(HAVE_SDL_DIALOG TRUE)
+   endif()
+ endif()
+-if(UNIX AND NOT APPLE AND NOT RISCOS AND NOT HAIKU)
++if(UNIX AND NOT APPLE AND NOT RISCOS AND NOT HAIKU AND NOT PS5)
+   sdl_sources(${SDL3_SOURCE_DIR}/src/dialog/unix/SDL_zenitymessagebox.h)
+   sdl_sources(${SDL3_SOURCE_DIR}/src/dialog/unix/SDL_zenitymessagebox.c)
+ endif()
+diff -ruN a/include/build_config/SDL_build_config.h.cmake b/include/build_config/SDL_build_config.h.cmake
+--- a/include/build_config/SDL_build_config.h.cmake
++++ b/include/build_config/SDL_build_config.h.cmake
+@@ -286,6 +286,7 @@
+ #cmakedefine SDL_AUDIO_DRIVER_SNDIO_DYNAMIC @SDL_AUDIO_DRIVER_SNDIO_DYNAMIC@
+ #cmakedefine SDL_AUDIO_DRIVER_WASAPI 1
+ #cmakedefine SDL_AUDIO_DRIVER_VITA 1
++#cmakedefine SDL_AUDIO_DRIVER_PS5 1
+ #cmakedefine SDL_AUDIO_DRIVER_PSP 1
+ #cmakedefine SDL_AUDIO_DRIVER_PS2 1
+ #cmakedefine SDL_AUDIO_DRIVER_N3DS 1
+@@ -317,6 +318,7 @@
+ #cmakedefine SDL_JOYSTICK_USBHID 1
+ #cmakedefine SDL_JOYSTICK_VIRTUAL 1
+ #cmakedefine SDL_JOYSTICK_VITA 1
++#cmakedefine SDL_JOYSTICK_PS5 1
+ #cmakedefine SDL_JOYSTICK_WGI 1
+ #cmakedefine SDL_JOYSTICK_XINPUT 1
+ 
+@@ -413,6 +415,7 @@
+ #cmakedefine SDL_VIDEO_DRIVER_RPI 1
+ #cmakedefine SDL_VIDEO_DRIVER_UIKIT 1
+ #cmakedefine SDL_VIDEO_DRIVER_VITA 1
++#cmakedefine SDL_VIDEO_DRIVER_PS5 1
+ #cmakedefine SDL_VIDEO_DRIVER_VIVANTE 1
+ #cmakedefine SDL_VIDEO_DRIVER_VIVANTE_VDK 1
+ #cmakedefine SDL_VIDEO_DRIVER_OPENVR 1
+@@ -515,6 +518,7 @@
+ #cmakedefine SDL_FILESYSTEM_WINDOWS 1
+ #cmakedefine SDL_FILESYSTEM_EMSCRIPTEN 1
+ #cmakedefine SDL_FILESYSTEM_VITA 1
++#cmakedefine SDL_FILESYSTEM_PS5 1
+ #cmakedefine SDL_FILESYSTEM_PSP 1
+ #cmakedefine SDL_FILESYSTEM_PS2 1
+ #cmakedefine SDL_FILESYSTEM_N3DS 1
+diff -ruN a/src/audio/SDL_audio.c b/src/audio/SDL_audio.c
+--- a/src/audio/SDL_audio.c
++++ b/src/audio/SDL_audio.c
+@@ -71,6 +71,9 @@
+ #ifdef SDL_AUDIO_DRIVER_PSP
+     &PSPAUDIO_bootstrap,
+ #endif
++#ifdef SDL_AUDIO_DRIVER_PS5
++    &PS5AUDIO_bootstrap,
++#endif
+ #ifdef SDL_AUDIO_DRIVER_VITA
+     &VITAAUD_bootstrap,
+ #endif
+diff -ruN a/src/audio/SDL_sysaudio.h b/src/audio/SDL_sysaudio.h
+--- a/src/audio/SDL_sysaudio.h
++++ b/src/audio/SDL_sysaudio.h
+@@ -385,6 +385,7 @@
+ extern AudioBootStrap OPENSLES_bootstrap;
+ extern AudioBootStrap PS2AUDIO_bootstrap;
+ extern AudioBootStrap PSPAUDIO_bootstrap;
++extern AudioBootStrap PS5AUDIO_bootstrap;
+ extern AudioBootStrap VITAAUD_bootstrap;
+ extern AudioBootStrap N3DSAUDIO_bootstrap;
+ extern AudioBootStrap NGAGEAUDIO_bootstrap;
+diff -ruN a/src/dynapi/SDL_dynapi.h b/src/dynapi/SDL_dynapi.h
+--- a/src/dynapi/SDL_dynapi.h
++++ b/src/dynapi/SDL_dynapi.h
+@@ -59,6 +59,8 @@
+ #define SDL_DYNAMIC_API 0
+ #elif defined(__clang_analyzer__) || defined(__INTELLISENSE__) || defined(SDL_THREAD_SAFETY_ANALYSIS) || defined(__RESHARPER__)
+ #define SDL_DYNAMIC_API 0 // Turn off for static analysis, so reports are more clear.
++#elif defined(__PROSPERO__) // the PS5: linked in, never replaced
++#define SDL_DYNAMIC_API 0
+ #elif defined(SDL_PLATFORM_VITA)
+ #define SDL_DYNAMIC_API 0 // vitasdk doesn't support dynamic linking
+ #elif defined(SDL_PLATFORM_3DS)
+diff -ruN a/src/joystick/SDL_joystick.c b/src/joystick/SDL_joystick.c
+--- a/src/joystick/SDL_joystick.c
++++ b/src/joystick/SDL_joystick.c
+@@ -100,6 +100,9 @@
+ #ifdef SDL_JOYSTICK_VIRTUAL
+     &SDL_VIRTUAL_JoystickDriver,
+ #endif
++#ifdef SDL_JOYSTICK_PS5
++    &SDL_PS5_JoystickDriver,
++#endif
+ #ifdef SDL_JOYSTICK_VITA
+     &SDL_VITA_JoystickDriver,
+ #endif
+diff -ruN a/src/joystick/SDL_sysjoystick.h b/src/joystick/SDL_sysjoystick.h
+--- a/src/joystick/SDL_sysjoystick.h
++++ b/src/joystick/SDL_sysjoystick.h
+@@ -260,6 +260,7 @@
+ extern SDL_JoystickDriver SDL_WINMM_JoystickDriver;
+ extern SDL_JoystickDriver SDL_PS2_JoystickDriver;
+ extern SDL_JoystickDriver SDL_PSP_JoystickDriver;
++extern SDL_JoystickDriver SDL_PS5_JoystickDriver;
+ extern SDL_JoystickDriver SDL_VITA_JoystickDriver;
+ extern SDL_JoystickDriver SDL_N3DS_JoystickDriver;
+ extern SDL_JoystickDriver SDL_GAMEINPUT_JoystickDriver;
+diff -ruN a/src/SDL.c b/src/SDL.c
+--- a/src/SDL.c
++++ b/src/SDL.c
+@@ -30,7 +30,7 @@
+ // this checks for HAVE_DBUS_DBUS_H internally.
+ #include "core/linux/SDL_dbus.h"
+ 
+-#if defined(SDL_PLATFORM_UNIX) && !defined(SDL_PLATFORM_ANDROID)
++#if defined(SDL_PLATFORM_UNIX) && !defined(SDL_PLATFORM_ANDROID) && !defined(__PROSPERO__) // the PS5 has no GTK
+ #include "core/unix/SDL_gtk.h"
+ #endif
+ 
+@@ -717,7 +717,7 @@
+     SDL_DBus_Quit();
+ #endif
+ 
+-#if defined(SDL_PLATFORM_UNIX) && !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_EMSCRIPTEN) && !defined(SDL_PLATFORM_PRIVATE)
++#if defined(SDL_PLATFORM_UNIX) && !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_EMSCRIPTEN) && !defined(SDL_PLATFORM_PRIVATE) && !defined(__PROSPERO__) // the PS5 has no GTK
+     SDL_Gtk_Quit();
+ #endif
+ 
+diff -ruN a/src/video/SDL_sysvideo.h b/src/video/SDL_sysvideo.h
+--- a/src/video/SDL_sysvideo.h
++++ b/src/video/SDL_sysvideo.h
+@@ -531,6 +531,7 @@
+ extern VideoBootStrap Android_bootstrap;
+ extern VideoBootStrap PS2_bootstrap;
+ extern VideoBootStrap PSP_bootstrap;
++extern VideoBootStrap PS5_bootstrap;
+ extern VideoBootStrap VITA_bootstrap;
+ extern VideoBootStrap RISCOS_bootstrap;
+ extern VideoBootStrap N3DS_bootstrap;
+diff -ruN a/src/video/SDL_video.c b/src/video/SDL_video.c
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -122,6 +122,9 @@
+ #ifdef SDL_VIDEO_DRIVER_PSP
+     &PSP_bootstrap,
+ #endif
++#ifdef SDL_VIDEO_DRIVER_PS5
++    &PS5_bootstrap,
++#endif
+ #ifdef SDL_VIDEO_DRIVER_VITA
+     &VITA_bootstrap,
+ #endif
