@@ -66,7 +66,7 @@ linked in. Both titles have run on a console.
 | Title | Folder | Log |
 |---|---|---|
 | Console test | `build/ps5/PPSA99359` | `/data/homebrew/PPSA99359/log.txt`, else `/app0`, `/download0` or `/temp0` (a notification says which) |
-| Game | `build/ps5/PPSA93289` | `/data/homebrew/PPSA93289/log.txt` |
+| Game | `build/ps5/PPSA93289` | none; the settings' Session log, or `KHDAYS_LOG=1` in `environment.txt`, writes one to `saves/logs` |
 
 The game's folder holds no game data. Put your own copy of the game, a European or American `.nds`, in
 `/data/homebrew/PPSA93289/`: with no `data/extracted` there, the first start checks it and writes the data from it,

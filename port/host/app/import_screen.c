@@ -29,6 +29,11 @@ static void open_screen(void)
     if (getenv("KHDAYS_HEADLESS") != NULL) {
         return;
     }
+#if defined(__PROSPERO__)
+    /* the CPU alone: else SDL shows the surface through Vulkan, whose picture is always 3840x2160, and this window
+     * fills only its top left quarter */
+    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+#endif
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
         fprintf(stderr, "host: no screen for the import: %s\n", SDL_GetError());
         return;

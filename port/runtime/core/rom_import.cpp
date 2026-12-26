@@ -312,6 +312,9 @@ int import()
     // read once it has kept the same one for a while.
     std::vector<Found> refused;
     int steady = 100;
+    // a title sees its folder as /app0, which says nothing to the player: its ID does
+    const char *const title = khdays_ps5_title();
+    const int waiting = title != nullptr ? TXT_IMPORT_WAITING_TITLE : TXT_IMPORT_WAITING;
     for (;;) {
         if (!roms.empty() && roms != refused && steady >= 30) {
             if (import_one_of(roms)) {
@@ -320,8 +323,10 @@ int import()
             refused = roms;
         }
         std::error_code ec;
-        const std::string detail = refused.empty() ? fs::current_path(ec).string() : refused.front().path.string();
-        khdays_import_screen(TXT_IMPORT_EXTRACTING, refused.empty() ? TXT_IMPORT_WAITING : TXT_IMPORT_UNKNOWN,
+        const std::string detail = !refused.empty()   ? refused.front().path.string()
+                                   : title != nullptr ? std::string(title)
+                                                      : fs::current_path(ec).string();
+        khdays_import_screen(TXT_IMPORT_EXTRACTING, refused.empty() ? waiting : TXT_IMPORT_UNKNOWN,
                              detail.c_str(), -1.0f);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         std::vector<Found> now = look_for_roms();

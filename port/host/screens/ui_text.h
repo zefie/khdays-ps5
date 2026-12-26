@@ -358,6 +358,7 @@ enum {
     TXT_IMPORT_EXTRACTING,
     TXT_IMPORT_LINE,
     TXT_IMPORT_WAITING,
+    TXT_IMPORT_WAITING_TITLE,
     TXT_IMPORT_UNKNOWN,
     TXT_IMPORT_FAILED,
     /* The game's own words, from its Config page in each language. */

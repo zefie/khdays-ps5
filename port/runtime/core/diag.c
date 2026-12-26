@@ -700,7 +700,7 @@ static void on_crash(int signal_number, siginfo_t *info, void *context_pointer)
 #if defined(__PROSPERO__)
     {
         static char text[160];
-        snprintf(text, sizeof(text), "crashed: signal %d at +0x%lx, address %p; see log.txt", signal_number,
+        snprintf(text, sizeof(text), "crashed: signal %d at +0x%lx, address %p", signal_number,
                  (unsigned long)(pc - (uintptr_t)khdays_ps5_image()), info->si_addr);
         khdays_ps5_notify(text);
     }

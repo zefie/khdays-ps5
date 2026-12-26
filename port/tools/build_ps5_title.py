@@ -13,7 +13,8 @@ signed as homebrew. Written to build/ps5:
               its folder on the console (runtime/core/rom_import.cpp). --with-data: with data/extracted, from
               build/ps5/khdays, as before
 
-Copy each folder to /data/homebrew; ShadowMountPlus puts it on the home screen. log.txt is in the same folder.
+Copy each folder to /data/homebrew; ShadowMountPlus puts it on the home screen. The console test writes
+log.txt in its folder; the game keeps no log.
 
 --vulkan: a PS5_Vulkan checkout with its SDK, RADV archive and tools built (https://github.com/mihawk-99/PS5_Vulkan).
 Without it build/deps/radv-title, filled once from the docker image smw-ps5's docker/ folder makes.
@@ -101,7 +102,8 @@ def compile_again(entry: tuple, output: Path, title: str) -> Path:
             at = words.index(flag)
             del words[at : at + 2]
     words = [w for w in words if w != "-MD"]
-    run([*words, DEFINE, f'-DKHDAYS_PS5_TITLE_ID="{title}"'], cwd=directory)
+    log = ["-DKHDAYS_PS5_TITLE_LOG"] if title == TITLES["khdays-ps5-test"][1] else []  # the game keeps none
+    run([*words, DEFINE, f'-DKHDAYS_PS5_TITLE_ID="{title}"', *log], cwd=directory)
     return output
 
 

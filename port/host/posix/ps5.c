@@ -51,7 +51,18 @@ void khdays_ps5_notify(const char *text)
     fflush(stderr);
 }
 
+const char *khdays_ps5_title(void)
+{
 #if defined(KHDAYS_PS5_TITLE)
+    return KHDAYS_PS5_TITLE_ID;
+#else
+    return NULL;
+#endif
+}
+
+#if defined(KHDAYS_PS5_TITLE) && !defined(KHDAYS_PS5_TITLE_LOG)
+/* the game as a title keeps no log.txt */
+#elif defined(KHDAYS_PS5_TITLE)
 /* stdout and stderr become the log's stream: a title may not move descriptors (dup2 is refused). The last run's log
  * is kept beside it. */
 static int open_log(const char *path)
@@ -154,9 +165,9 @@ void khdays_ps5_start(int argc, char **argv)
         snprintf(text, sizeof(text), "cannot open %s: %s", folder, strerror(errno));
         khdays_ps5_notify(text);
     }
-#if defined(KHDAYS_PS5_TITLE)
+#if defined(KHDAYS_PS5_TITLE_LOG)
     open_title_log();
-#else
+#elif !defined(KHDAYS_PS5_TITLE)
     /* by its full path: the console may refuse a relative one (EINVAL) */
     snprintf(text, sizeof(text), "%s/log.txt", folder);
     if (!open_log(text)) {
@@ -168,7 +179,9 @@ void khdays_ps5_start(int argc, char **argv)
             folder, (void *)__text_start, (void *)__text_end, (void *)__image_start);
     setenv("HOME", folder, 1);
     setenv("LD_LIBRARY_PATH", folder, 0);
+#if !defined(KHDAYS_PS5_TITLE)
     setenv("KHDAYS_LOG", "1", 0); /* the session log on unless environment.txt says otherwise */
+#endif
     read_environment();
 }
 #else

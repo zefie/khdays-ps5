@@ -298,7 +298,7 @@ int main(int argc, char **argv)
      * there */
     if (!khdays_memory_map()) {
 #if defined(__PROSPERO__)
-        khdays_ps5_notify("the console refused the game's memory; see log.txt");
+        khdays_ps5_notify("the console refused the game's memory");
 #endif
         return 1;
     }
