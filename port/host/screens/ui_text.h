@@ -353,6 +353,13 @@ enum {
     /* The game's data missing (%s the folder searched) or broken (%s the data's folder, %s what). */
     TXT_NEEDS_GAME_DATA,
     TXT_GAME_DATA_BROKEN,
+    /* The game's data made from the player's ROM (runtime/core/rom_import.cpp); %s a folder, a file, a reason. */
+    TXT_IMPORT_CHECKING,
+    TXT_IMPORT_EXTRACTING,
+    TXT_IMPORT_LINE,
+    TXT_IMPORT_WAITING,
+    TXT_IMPORT_UNKNOWN,
+    TXT_IMPORT_FAILED,
     /* The game's own words, from its Config page in each language. */
     TXT_GAME_CONFIG,
     TXT_GAME_CONTROLS,

@@ -4,6 +4,7 @@
  * from a per-tile index of the polygons), compose.hlsl makes the screen. In widescreen the HUD's polygons
  * move to the sides as the 2D's pieces do (docs/RENDERING.md, "On the graphics card"). */
 #include "gpu_raster3d.h"
+#include "first_start_notice.h"
 #include "gpu_hd.h"
 #include "../../gfx/character_shadow.h"
 #include "../../gpu/texture_atlas.h"
@@ -202,7 +203,9 @@ static SDL_GPUComputePipeline *make_pipeline(const unsigned char *dxil, unsigned
     info.threadcount_x = 8;
     info.threadcount_y = 8;
     info.threadcount_z = 1;
-    return SDL_CreateGPUComputePipeline(device, &info);
+    SDL_GPUComputePipeline *made = SDL_CreateGPUComputePipeline(device, &info);
+    khdays_shader_made(info.code_size);
+    return made;
 }
 
 static SDL_GPUBuffer *make_buffer(Uint32 size)

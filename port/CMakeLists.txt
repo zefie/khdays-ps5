@@ -405,6 +405,7 @@ else()
         host/net/net_posix.c
         host/posix/shim.c
         host/posix/ps5.c
+        host/posix/ps5_paths.c
         host/posix/android_log.c
         host/android/bottom_screen.c)  # the lower screen on a second display
     if(ANDROID)
@@ -780,6 +781,7 @@ target_sources(khdays-native PRIVATE
     runtime/core/game_heap.c          # the game's two heaps over the port's region
     runtime/core/overlays.c
     runtime/core/rom.cpp
+    runtime/core/rom_import.cpp         # the data made from the player's ROM at the first start
     runtime/core/text_patches.cpp       # the game's DS wording in the port's
     runtime/core/runtime.c
     runtime/sound/sound.c
@@ -795,6 +797,7 @@ target_sources(khdays-native PRIVATE
     host/app/sound_output.c
     host/settings/settings_sample.cpp       # the settings menu's volume samples
     host/render/gpu_present.c
+    host/app/import_screen.c              # ... its progress
     host/render/first_start_notice.c      # "Compiling shaders" while the first start compiles them
     host/render/two_screens.c             # the two screens' places: stacked or side by side
     host/render/auto_quality.c            # Auto: the screens' scales measured, the watch over play
@@ -1047,18 +1050,30 @@ else()
     target_compile_options(khdays-ufbx PRIVATE ${KHDAYS_QUIET})
 endif()
 
+# The console refuses relative paths: host/posix/ps5_paths.c makes them whole.
+set(KHDAYS_PS5_WRAPS "")
+foreach(call fopen freopen open opendir stat lstat statvfs mkdir unlink remove rename truncate realpath getcwd)
+    string(APPEND KHDAYS_PS5_WRAPS ",--wrap=${call}")
+endforeach()
+if(PS5)
+    target_link_options(khdays-native PRIVATE "-Wl${KHDAYS_PS5_WRAPS}")
+endif()
+
 # What the port needs from the console, tried before the game is (tools/ps5_test); on Linux, what of it is not
 # the console's.
 if(NOT WIN32 AND NOT ANDROID)
     add_executable(khdays-ps5-test EXCLUDE_FROM_ALL tools/ps5_test/ps5_test.c host/posix/ps5.c
+                   host/posix/ps5_paths.c
                    runtime/core/memory_posix.c host/app/context_posix.c ${KHDAYS_CONTEXT_SWITCH})
-    target_include_directories(khdays-ps5-test PRIVATE host/posix/include "${KHDAYS_GEN}")
+    target_include_directories(khdays-ps5-test PRIVATE host/posix/include "${KHDAYS_GEN}"
+        "${CMAKE_BINARY_DIR}/_deps/sdl3-src/src/video/khronos") # Vulkan's headers
     target_link_libraries(khdays-ps5-test PRIVATE SDL3::SDL3 m)
     target_compile_options(khdays-ps5-test PRIVATE $<$<COMPILE_LANGUAGE:C>:-fms-extensions> -fno-omit-frame-pointer)
     target_link_options(khdays-ps5-test PRIVATE -rdynamic) # RADV takes kernel_mprotect from the program
     if(PS5)
         target_link_libraries(khdays-ps5-test PRIVATE SceAudioOut SceVideoOut ScePad SceUserService SceSystemService)
         set_target_properties(khdays-ps5-test PROPERTIES OUTPUT_NAME khdays-test SUFFIX .elf)
+        target_link_options(khdays-ps5-test PRIVATE "-Wl${KHDAYS_PS5_WRAPS}")
     endif()
 endif()
 

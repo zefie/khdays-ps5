@@ -8,6 +8,7 @@
 #include "../movies/movie_hd.h"
 #include "../net/net_session.h"
 #include "rom.h"
+#include "rom_import.h"
 #include "runtime.h"
 #include "../sound/sound_bridge.h"
 #include "threads.h"
@@ -341,6 +342,11 @@ int main(int argc, char **argv)
 #endif
     /* the multiplayer's server as the player set it, read when a session starts */
     khdays_net_settings_source(khdays_settings_server);
+#if !defined(_WIN32) && !defined(__ANDROID__) /* (there the installer or the setup screen has done it) */
+    if (!khdays_rom_import()) {
+        return 1;
+    }
+#endif
     if (!khdays_runtime_init(argc, argv)) {
         return 1;
     }

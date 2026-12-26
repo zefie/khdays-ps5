@@ -180,8 +180,13 @@ void khdays_profile_default(KhdaysProfile *p)
 
     /* The gamepad: the DS's own layout, by position (the right-hand face
      * button is DS A on every controller, as on the DS and the Switch Pro). */
+#if defined(__PROSPERO__) /* the PS5's own: Cross accepts, Circle goes back */
+    bind(p, G, BASE, KHDAYS_ACT_A, KHDAYS_PAD_SOUTH, NONE);
+    bind(p, G, BASE, KHDAYS_ACT_B, KHDAYS_PAD_EAST, NONE);
+#else
     bind(p, G, BASE, KHDAYS_ACT_A, KHDAYS_PAD_EAST, NONE);
     bind(p, G, BASE, KHDAYS_ACT_B, KHDAYS_PAD_SOUTH, NONE);
+#endif
     bind(p, G, BASE, KHDAYS_ACT_Y, KHDAYS_PAD_WEST, NONE);
     bind(p, G, BASE, KHDAYS_ACT_X, KHDAYS_PAD_NORTH, NONE);
     bind(p, G, BASE, KHDAYS_ACT_L, KHDAYS_PAD_LEFTSHOULDER, NONE);

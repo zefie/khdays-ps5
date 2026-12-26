@@ -6,6 +6,8 @@
 /* First in main: the program's own folder as the working folder and HOME, log.txt there for stdout and
  * stderr, environment.txt's switches. */
 void khdays_ps5_start(int argc, char **argv);
+/* The folder relative paths are taken from (ps5_paths.c). */
+void khdays_ps5_set_folder(const char *path);
 /* A line on the TV (a system notification), in the kernel's log and in log.txt. */
 void khdays_ps5_notify(const char *text);
 /* Where this program's code lies: its start (the link's address 0), and whether an address is in it. */

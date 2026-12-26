@@ -6,6 +6,7 @@
 
 #include "../screens/ui_text.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,6 +22,14 @@
 #define GAP_SHARE (26.0f / 1080.0f)
 #define WIDTH_SHARE 0.9f /* the most of the window's width a line takes */
 #define LINE_GREY 170
+#define BAR_WIDTH_SHARE 0.4f /* of the window's width */
+#define BAR_SHARE (16.0f / 1080.0f)
+#define BAR_GAP_SHARE (48.0f / 1080.0f)
+#define BAR_EMPTY 50
+
+/* The shader code a first start compiles on Vulkan, in khdays_shader_made's bytes: what a full bar stands for. The log
+ * says what a start really came to; a shader added or grown only makes the bar end early or jump at the end. */
+#define FIRST_START_BYTES 1707592u
 
 /* The next code point of UTF-8 text (malformed bytes taken as themselves). */
 static int next_code(const char **s)
@@ -118,7 +127,7 @@ static SDL_Texture *text_texture(SDL_Renderer *r, const stbtt_fontinfo *font, co
     return t;
 }
 
-void khdays_first_start_notice(SDL_Renderer *r)
+void khdays_progress_draw(SDL_Renderer *r, const char *title_text, const char *line_text, float done)
 {
     stbtt_fontinfo font;
     int ow = 0, oh = 0, tw = 0, th = 0, lw = 0, lh = 0;
@@ -126,7 +135,6 @@ void khdays_first_start_notice(SDL_Renderer *r)
         !stbtt_InitFont(&font, khdays_menu_font, stbtt_GetFontOffsetForIndex(khdays_menu_font, 0))) {
         return;
     }
-    const char *title_text = khdays_text(TXT_FIRST_START_TITLE), *line_text = khdays_text(TXT_FIRST_START_LINE);
     /* sized by the height, smaller where a line would not fit the width (a tall window, a long language) */
     float fit = 1.0f;
     const float room = WIDTH_SHARE * (float)ow;
@@ -139,24 +147,85 @@ void khdays_first_start_notice(SDL_Renderer *r)
     SDL_Texture *line = text_texture(r, &font, line_text, fit * LINE_SHARE * (float)oh, &lw, &lh);
     const float gap = fit * GAP_SHARE * (float)oh;
     const float top = ((float)oh - (float)th - gap - (float)lh) / 2.0f;
-    /* twice: the window's swap chain may hold two pictures, and the next one is the game's own */
-    for (int i = 0; i < 2; ++i) {
-        SDL_SetRenderViewport(r, NULL);
-        SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
-        SDL_RenderClear(r);
-        if (title != NULL) {
-            const SDL_FRect at = {SDL_floorf(((float)ow - (float)tw) / 2.0f), SDL_floorf(top), (float)tw, (float)th};
-            SDL_SetTextureColorMod(title, 255, 255, 255);
-            SDL_RenderTexture(r, title, NULL, &at);
-        }
-        if (line != NULL) {
-            const SDL_FRect at = {SDL_floorf(((float)ow - (float)lw) / 2.0f), SDL_floorf(top + (float)th + gap),
-                                  (float)lw, (float)lh};
-            SDL_SetTextureColorMod(line, LINE_GREY, LINE_GREY, LINE_GREY);
-            SDL_RenderTexture(r, line, NULL, &at);
-        }
-        SDL_RenderPresent(r);
+    SDL_SetRenderViewport(r, NULL);
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+    SDL_RenderClear(r);
+    if (title != NULL) {
+        const SDL_FRect at = {SDL_floorf(((float)ow - (float)tw) / 2.0f), SDL_floorf(top), (float)tw, (float)th};
+        SDL_SetTextureColorMod(title, 255, 255, 255);
+        SDL_RenderTexture(r, title, NULL, &at);
+    }
+    if (line != NULL) {
+        const SDL_FRect at = {SDL_floorf(((float)ow - (float)lw) / 2.0f), SDL_floorf(top + (float)th + gap), (float)lw,
+                              (float)lh};
+        SDL_SetTextureColorMod(line, LINE_GREY, LINE_GREY, LINE_GREY);
+        SDL_RenderTexture(r, line, NULL, &at);
+    }
+    if (done >= 0.0f) {
+        SDL_FRect bar;
+        bar.w = SDL_floorf(BAR_WIDTH_SHARE * (float)ow);
+        bar.h = SDL_max(2.0f, SDL_floorf(BAR_SHARE * (float)oh));
+        bar.x = SDL_floorf(((float)ow - bar.w) / 2.0f);
+        bar.y = SDL_floorf(top + (float)th + gap + (float)lh + BAR_GAP_SHARE * (float)oh);
+        SDL_SetRenderDrawColor(r, BAR_EMPTY, BAR_EMPTY, BAR_EMPTY, 255);
+        SDL_RenderFillRect(r, &bar);
+        bar.w = SDL_floorf(bar.w * SDL_min(done, 1.0f));
+        SDL_SetRenderDrawColor(r, 255, 255, 255, 255);
+        SDL_RenderFillRect(r, &bar);
     }
     SDL_DestroyTexture(title);
     SDL_DestroyTexture(line);
+}
+
+static SDL_Renderer *shown_on; /* a first start's, while its shaders are made */
+static size_t bytes_made;
+static int shaders_made;
+static Uint64 began;
+
+/* Twice: the window's swap chain may hold two pictures. */
+static void show(float done)
+{
+    for (int i = 0; i < 2; ++i) {
+        khdays_progress_draw(shown_on, khdays_text(TXT_FIRST_START_TITLE), khdays_text(TXT_FIRST_START_LINE), done);
+        SDL_RenderPresent(shown_on);
+    }
+}
+
+void khdays_first_start_notice(SDL_Renderer *r)
+{
+    shown_on = r;
+    bytes_made = 0;
+    shaders_made = 0;
+    began = SDL_GetTicks();
+    if (r != NULL) {
+        show(0.0f);
+    }
+}
+
+void khdays_shader_made(size_t bytes)
+{
+    char error[512];
+    if (shown_on == NULL) {
+        return;
+    }
+    SDL_strlcpy(error, SDL_GetError(), sizeof(error)); /* the caller's, when the card refused the pipeline */
+    bytes_made += bytes;
+    ++shaders_made;
+    show(SDL_min((float)bytes_made / (float)FIRST_START_BYTES, 0.99f));
+    if (error[0] != '\0') {
+        SDL_SetError("%s", error);
+    } else {
+        SDL_ClearError();
+    }
+}
+
+void khdays_first_start_done(void)
+{
+    if (shown_on == NULL) {
+        return;
+    }
+    show(1.0f);
+    shown_on = NULL;
+    fprintf(stderr, "host: %d shaders made in %d ms (%u bytes of the bar's %u)\n", shaders_made,
+            (int)(SDL_GetTicks() - began), (unsigned)bytes_made, FIRST_START_BYTES);
 }

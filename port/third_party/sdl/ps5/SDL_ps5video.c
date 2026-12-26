@@ -15,6 +15,7 @@
 #include "../../events/SDL_windowevents_c.h"
 #include "SDL_ps5tilemap.h"
 
+#include <stdio.h>
 #include <sys/types.h>
 #include <sys/event.h>
 #include <sys/mman.h>
@@ -41,6 +42,9 @@ typedef struct PS5_VideoAttr
 
 int sceKernelAllocateMainDirectMemory(size_t size, size_t alignment, int type, intptr_t *physical);
 int sceKernelMapDirectMemory(void **address, size_t size, int protection, int flags, intptr_t physical, size_t alignment);
+size_t sceKernelGetDirectMemorySize(void);
+int sceKernelAllocateDirectMemory(intptr_t from, intptr_t to, size_t size, size_t alignment, int type, intptr_t *physical);
+int sceKernelAvailableDirectMemorySize(intptr_t from, intptr_t to, size_t alignment, intptr_t *physical, size_t *size);
 int sceKernelReleaseDirectMemory(intptr_t physical, size_t size);
 int sceKernelCreateEqueue(struct kevent **queue, const char *name);
 int sceKernelWaitEqueue(struct kevent *queue, struct kevent *event, int room, int *count, unsigned *timeout);
@@ -127,7 +131,17 @@ static bool PS5_OpenOutput(void)
     }
     error = sceKernelAllocateMainDirectMemory(PS5_BUFFERS_SIZE, 0x20000, 3, &out.physical);
     if (error != 0) {
-        return PS5_OutputError("sceKernelAllocateMainDirectMemory", error);
+        /* the way the graphics driver asks for it */
+        const intptr_t all = (intptr_t)sceKernelGetDirectMemorySize();
+        const int other = sceKernelAllocateDirectMemory(0, all, PS5_BUFFERS_SIZE, 0x20000, 3, &out.physical);
+        if (other != 0) {
+            intptr_t where = 0;
+            size_t largest = 0;
+            sceKernelAvailableDirectMemorySize(0, all, 0x20000, &where, &largest);
+            PS5_CloseOutput();
+            return SDL_SetError("video memory: 0x%08x, 0x%08x; the largest free of %u MB is %u MB", (unsigned)error,
+                                (unsigned)other, (unsigned)(all >> 20), (unsigned)(largest >> 20));
+        }
     }
     error = sceKernelMapDirectMemory(&address, PS5_BUFFERS_SIZE, 0x33, 0, out.physical, 0x20000);
     if (error != 0) {
@@ -273,8 +287,9 @@ static void PS5_FillScreen(SDL_Window *window)
 static bool PS5_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID create_props)
 {
     /* always the whole screen, whatever size was asked for; asked for at the surface's size and without Vulkan,
-     * it is one the CPU draws */
-    if (window->w == PS5_SURFACE_WIDTH && window->h == PS5_SURFACE_HEIGHT && !out.vulkan &&
+     * it is one the CPU draws. The size asked for is in the properties: SDL has put the display's in window->w. */
+    if (SDL_GetNumberProperty(create_props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, 0) == PS5_SURFACE_WIDTH &&
+        SDL_GetNumberProperty(create_props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, 0) == PS5_SURFACE_HEIGHT && !out.vulkan &&
         !(window->flags & SDL_WINDOW_VULKAN)) {
         SDL_SetBooleanProperty(SDL_GetWindowProperties(window), "khdays.ps5.surface", true);
     }
@@ -314,6 +329,20 @@ static void PS5_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
 {
 }
 
+/* A home screen title has RADV in itself (port/tools/build_ps5_title.py): it can open no library of its own. */
+#ifdef KHDAYS_PS5_TITLE
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance instance, const char *name);
+#endif
+
+static void PS5_CloseVulkan(SDL_SharedObject *library)
+{
+#ifndef KHDAYS_PS5_TITLE
+    SDL_UnloadObject(library);
+#else
+    (void)library;
+#endif
+}
+
 static bool PS5_Vulkan_LoadLibrary(SDL_VideoDevice *_this, const char *path)
 {
     VkExtensionProperties *extensions;
@@ -331,12 +360,18 @@ static bool PS5_Vulkan_LoadLibrary(SDL_VideoDevice *_this, const char *path)
         path = "libvulkan.so.1";
     }
     PS5_CloseOutput(); /* Mesa opens VideoOut itself: it must be free */
+#ifdef KHDAYS_PS5_TITLE
+    _this->vulkan_config.loader_handle = (SDL_SharedObject *)&out; /* only a mark that it is loaded */
+    SDL_strlcpy(_this->vulkan_config.loader_path, path, SDL_arraysize(_this->vulkan_config.loader_path));
+    get = vk_icdGetInstanceProcAddr;
+#else
     _this->vulkan_config.loader_handle = SDL_LoadObject(path);
     if (!_this->vulkan_config.loader_handle) {
         return false;
     }
     SDL_strlcpy(_this->vulkan_config.loader_path, path, SDL_arraysize(_this->vulkan_config.loader_path));
     get = (PFN_vkGetInstanceProcAddr)SDL_LoadFunction(_this->vulkan_config.loader_handle, "vkGetInstanceProcAddr");
+#endif
     if (!get) {
         goto fail;
     }
@@ -366,7 +401,7 @@ static bool PS5_Vulkan_LoadLibrary(SDL_VideoDevice *_this, const char *path)
     return true;
 
 fail:
-    SDL_UnloadObject(_this->vulkan_config.loader_handle);
+    PS5_CloseVulkan(_this->vulkan_config.loader_handle);
     _this->vulkan_config.loader_handle = NULL;
     return false;
 }
@@ -374,7 +409,7 @@ fail:
 static void PS5_Vulkan_UnloadLibrary(SDL_VideoDevice *_this)
 {
     if (_this->vulkan_config.loader_handle) {
-        SDL_UnloadObject(_this->vulkan_config.loader_handle);
+        PS5_CloseVulkan(_this->vulkan_config.loader_handle);
         _this->vulkan_config.loader_handle = NULL;
     }
 }

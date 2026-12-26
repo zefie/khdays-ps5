@@ -1,4 +1,5 @@
 #include "gpu_pieces.h"
+#include "first_start_notice.h"
 
 #include "generated/pieces_ps.h"
 #include "generated/pieces_vs.h"
@@ -104,7 +105,9 @@ static SDL_GPUGraphicsPipeline *make_pipeline(SDL_GPUShader *vs, SDL_GPUShader *
     colour.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
     info.target_info.color_target_descriptions = &colour;
     info.target_info.num_color_targets = 1;
-    return SDL_CreateGPUGraphicsPipeline(device, &info);
+    SDL_GPUGraphicsPipeline *made = SDL_CreateGPUGraphicsPipeline(device, &info);
+    khdays_shader_made(KHDAYS_GRAPHICS_BYTES);
+    return made;
 }
 
 /* Room for `count` pieces; what was there is not kept. */

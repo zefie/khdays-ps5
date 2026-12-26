@@ -1,5 +1,6 @@
 /* The native sequence image compute pass; existing UI images and the existing atlas store. */
 #include "kh2_sequence_gpu.h"
+#include "first_start_notice.h"
 #include "gpu_hd.h"
 #include "../../gfx/sequence_cpu.h"
 #include "../../runtime/mods/textures.h"
@@ -186,6 +187,7 @@ int khdays_sequence_gpu_open(SDL_GPUDevice *d)
     info.threadcount_x = info.threadcount_y = 8;
     info.threadcount_z = 1;
     pipeline = SDL_CreateGPUComputePipeline(device, &info);
+    khdays_shader_made(info.code_size);
     SDL_GPUBufferCreateInfo buffer_info;
     SDL_zero(buffer_info);
     buffer_info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;

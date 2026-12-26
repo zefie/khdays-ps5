@@ -3,6 +3,7 @@
  * each screen at N x, wrapped as a texture of the window's renderer; on one screen onescreen.hlsl
  * then makes the single picture from both. */
 #include "gfx_render.h"
+#include "first_start_notice.h"
 #include "cpu_2d.h"
 #include "gpu_hd.h"
 #include "kh2_sequence_gpu.h"
@@ -559,7 +560,9 @@ static SDL_GPUComputePipeline *make_pipeline_rw(const unsigned char *dxil, unsig
     info.threadcount_x = 8;
     info.threadcount_y = 8;
     info.threadcount_z = 1;
-    return SDL_CreateGPUComputePipeline(device, &info);
+    SDL_GPUComputePipeline *made = SDL_CreateGPUComputePipeline(device, &info);
+    khdays_shader_made(info.code_size);
+    return made;
 }
 
 static SDL_GPUComputePipeline *make_pipeline_of(const unsigned char *dxil, unsigned dxil_size,

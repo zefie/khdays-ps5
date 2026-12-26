@@ -407,6 +407,7 @@ static SDL_Renderer *gpu_renderer(char *why, size_t size)
                              : "host: the port's own 2D renderer cannot run here: %s\n",
                 SDL_GetError());
     }
+    khdays_first_start_done();
     return r;
 }
 

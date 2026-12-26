@@ -219,3 +219,35 @@ diff -ruN a/src/video/SDL_video.c b/src/video/SDL_video.c
  #ifdef SDL_VIDEO_DRIVER_VITA
      &VITA_bootstrap,
  #endif
+diff -ruN a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -12176,9 +12176,13 @@
+      * example of a non-conformant driver that's built by default.
+      * -flibit
+      */
++#if !defined(__PROSPERO__) // the PS5's RADV works and says it is not certified (conformanceVersion 0)
+     if (!isConformant) {
+         return 0;
+     }
++#else
++    (void)isConformant;
++#endif
+ 
+     /* Apply a large bias on the devicePriority so that we always respect the order in the priority arrays.
+      * We also rank by e.g. VRAM which should have less influence than the device type.
+diff -ruN a/src/video/SDL_vulkan_utils.c b/src/video/SDL_vulkan_utils.c
+--- a/src/video/SDL_vulkan_utils.c
++++ b/src/video/SDL_vulkan_utils.c
+@@ -310,6 +310,11 @@
+ 
+         // Try to find a display mode that matches the native resolution
+         for (i = 0; i < displayModePropertiesCount; ++i) {
++#if defined(__PROSPERO__) // 60 Hz: the 119.88 Hz mode changes the console's output
++            if (displayModeProperties[i].parameters.refreshRate > 60000) {
++                continue;
++            }
++#endif
+             if (displayModeProperties[i].parameters.visibleRegion.width == extent.width &&
+                 displayModeProperties[i].parameters.visibleRegion.height == extent.height &&
+                 displayModeProperties[i].parameters.refreshRate > refreshRate) {

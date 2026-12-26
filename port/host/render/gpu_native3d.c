@@ -10,6 +10,7 @@
  * and made the surface where none was drawn, after the pack (native3d_clip_end.hlsl) or by raster3d.hlsl when it
  * draws the rest of the list. */
 #include "gpu_native3d.h"
+#include "first_start_notice.h"
 #include "../../gfx/character_shadow.h"
 #include "../../gfx/g3d.h"
 #include "../../runtime/display/frame_package.h"
@@ -234,7 +235,9 @@ static SDL_GPUComputePipeline *make_compute(const unsigned char *dxil, unsigned 
     info.threadcount_x = 8;
     info.threadcount_y = 8;
     info.threadcount_z = 1;
-    return SDL_CreateGPUComputePipeline(device, &info);
+    SDL_GPUComputePipeline *made = SDL_CreateGPUComputePipeline(device, &info);
+    khdays_shader_made(info.code_size);
+    return made;
 }
 
 static void blend(SDL_GPUColorTargetDescription *t, SDL_GPUBlendFactor src, SDL_GPUBlendFactor dst,
@@ -340,7 +343,9 @@ static SDL_GPUGraphicsPipeline *make_graphics(SDL_GPUShader *vs, SDL_GPUShader *
     info.target_info.num_color_targets = TARGETS;
     info.target_info.depth_stencil_format = depth_format;
     info.target_info.has_depth_stencil_target = true;
-    return SDL_CreateGPUGraphicsPipeline(device, &info);
+    SDL_GPUGraphicsPipeline *made = SDL_CreateGPUGraphicsPipeline(device, &info);
+    khdays_shader_made(KHDAYS_GRAPHICS_BYTES);
+    return made;
 }
 
 static SDL_GPUGraphicsPipeline *polygon_pipeline(int key)
@@ -470,7 +475,9 @@ static SDL_GPUGraphicsPipeline *clip_pipeline(int counted)
     info.target_info.num_color_targets = CLIP_TARGETS;
     info.target_info.depth_stencil_format = depth_format;
     info.target_info.has_depth_stencil_target = true;
-    return SDL_CreateGPUGraphicsPipeline(device, &info);
+    SDL_GPUGraphicsPipeline *made = SDL_CreateGPUGraphicsPipeline(device, &info);
+    khdays_shader_made(KHDAYS_GRAPHICS_BYTES);
+    return made;
 }
 
 /* The coat's inside where a clip volume shows, before the list's polygons (native3d_clip_inside.hlsl): a

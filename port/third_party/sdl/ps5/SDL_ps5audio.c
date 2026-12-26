@@ -22,7 +22,9 @@ Sint32 sceAudioOutClose(Sint32 handle);
 struct SDL_PrivateAudioData
 {
     Sint32 handle;
-    Uint8 *buffer;
+    Uint8 *buffers[2]; /* the console may still read one while SDL fills the other */
+    int filling;
+    bool filled; /* PlayDevice was called: WaitDevice has a buffer to hand over */
 };
 
 static bool PS5AUDIO_OpenDevice(SDL_AudioDevice *device)
@@ -46,9 +48,11 @@ static bool PS5AUDIO_OpenDevice(SDL_AudioDevice *device)
     } else {
         format = device->spec.channels == 1 ? FORMAT_S16_MONO : FORMAT_S16_STEREO;
     }
-    device->hidden->buffer = (Uint8 *)SDL_calloc(1, device->buffer_size);
-    if (!device->hidden->buffer) {
-        return false;
+    for (int i = 0; i < 2; ++i) {
+        device->hidden->buffers[i] = (Uint8 *)SDL_calloc(1, device->buffer_size);
+        if (!device->hidden->buffers[i]) {
+            return false;
+        }
     }
     device->hidden->handle =
         sceAudioOutOpen(USER_SYSTEM, PORT_MAIN, 0, (Uint32)device->sample_frames, 48000, format);
@@ -58,24 +62,41 @@ static bool PS5AUDIO_OpenDevice(SDL_AudioDevice *device)
     return true;
 }
 
+/* SDL holds the device's lock here, and sceAudioOutOutput waits: waiting here left the lock free for so short a
+ * time that closing the device, or any other call on it, never got it. WaitDevice hands the buffer over. */
 static bool PS5AUDIO_PlayDevice(SDL_AudioDevice *device, const Uint8 *buffer, int length)
 {
-    return sceAudioOutOutput(device->hidden->handle, buffer) >= 0;
+    device->hidden->filled = true;
+    return true;
+}
+
+static bool PS5AUDIO_WaitDevice(SDL_AudioDevice *device)
+{
+    struct SDL_PrivateAudioData *hidden = device->hidden;
+    const Uint8 *buffer = hidden->buffers[hidden->filling];
+    if (!hidden->filled) {
+        SDL_Delay((Uint32)(device->sample_frames * 1000 / device->spec.freq));
+        return true;
+    }
+    hidden->filled = false;
+    hidden->filling ^= 1;
+    return sceAudioOutOutput(hidden->handle, buffer) >= 0;
 }
 
 static Uint8 *PS5AUDIO_GetDeviceBuf(SDL_AudioDevice *device, int *size)
 {
-    return device->hidden->buffer;
+    return device->hidden->buffers[device->hidden->filling];
 }
 
 static void PS5AUDIO_CloseDevice(SDL_AudioDevice *device)
 {
     if (device->hidden) {
         if (device->hidden->handle >= 1) {
-            sceAudioOutOutput(device->hidden->handle, NULL); /* waits for what still plays from the buffer */
+            /* what still plays is done: SDL's thread has waited two buffers' time */
             sceAudioOutClose(device->hidden->handle);
         }
-        SDL_free(device->hidden->buffer);
+        SDL_free(device->hidden->buffers[0]);
+        SDL_free(device->hidden->buffers[1]);
         SDL_free(device->hidden);
         device->hidden = NULL;
     }
@@ -93,6 +114,7 @@ static bool PS5AUDIO_Init(SDL_AudioDriverImpl *impl)
     }
     impl->OpenDevice = PS5AUDIO_OpenDevice;
     impl->PlayDevice = PS5AUDIO_PlayDevice;
+    impl->WaitDevice = PS5AUDIO_WaitDevice;
     impl->GetDeviceBuf = PS5AUDIO_GetDeviceBuf;
     impl->CloseDevice = PS5AUDIO_CloseDevice;
     impl->OnlyHasDefaultPlaybackDevice = true;

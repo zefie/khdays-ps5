@@ -47,6 +47,27 @@
 
 _Static_assert(STACKS_BASE + STACKS_SIZE <= KHDAYS_HEAPS_BASE, "the stacks area runs into the game's heaps");
 
+/* Addresses held inaccessible, taking no memory: at `address` (`fixed`: in place of what is there, else a wish),
+ * or anywhere for NULL. MAP_FAILED when refused. The PS5 counts even an untouched PROT_NONE mapping against the
+ * process's 448 MB, so there the range is reserved with the console's own call. */
+static void *hold(void *address, size_t size, int fixed)
+{
+#if defined(__PROSPERO__)
+    int sceKernelReserveVirtualRange(void **address, size_t size, int flags, size_t alignment);
+    void *got = address;
+    const int error = sceKernelReserveVirtualRange(&got, size, fixed ? MAP_FIXED : 0, GRANULE);
+    if (error != 0) {
+        errno = error & 0xffff; /* 0x8002xxxx: the errno in the low half */
+        return MAP_FAILED;
+    }
+    return got;
+#else
+    return mmap(address, size, PROT_NONE,
+                MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | (fixed ? MAP_FIXED : address ? MAP_FIXED_NOREPLACE : 0),
+                -1, 0);
+#endif
+}
+
 /* The host address of a DS address (window.h's W). */
 static unsigned char *at(unsigned address)
 {
@@ -87,11 +108,9 @@ static int view(int file, const char *what, unsigned address, unsigned offset, u
 static void keep_free(unsigned start, unsigned end)
 {
     for (unsigned a = start; a < end; a += GRANULE) {
-        void *got = mmap((void *)(size_t)a, GRANULE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE |
-                                                                    MAP_FIXED_NOREPLACE,
-                         -1, 0);
+        void *got = hold((void *)(size_t)a, GRANULE, 0);
         if (got != MAP_FAILED && got != (void *)(size_t)a) {
-            munmap(got, GRANULE); /* a kernel without MAP_FIXED_NOREPLACE placed it elsewhere */
+            munmap(got, GRANULE); /* taken already, and placed elsewhere */
         }
     }
 }
@@ -212,9 +231,11 @@ int khdays_heaps_commit(const void *address)
         }
         return 1;
     }
-    if (mprotect(at(KHDAYS_HEAPS_BASE + n * GRANULE), GRANULE, PROT_READ | PROT_WRITE) != 0) {
+    /* mapped, not mprotected: the PS5's held range has no memory to open */
+    if (mmap(at(KHDAYS_HEAPS_BASE + n * GRANULE), GRANULE, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED) {
         static const char text[] = "memory: the system refused the game's heaps more memory\n";
-        (void)!write(STDERR_FILENO, text, sizeof(text) - 1);
+        (void)!write(fileno(stderr), text, sizeof(text) - 1);
         __atomic_store_n(&heaps_state[n], UNTOUCHED, __ATOMIC_RELEASE);
         return 0; /* goes on as a crash, with its report */
     }
@@ -233,9 +254,10 @@ static int reserve_heaps(void)
 #endif
     memset(heaps_state, UNTOUCHED, sizeof(heaps_state));
     heaps_given = 0;
-    if (mmap(at(KHDAYS_HEAPS_BASE), KHDAYS_HEAPS_END - KHDAYS_HEAPS_BASE,
-             heaps_on_demand ? PROT_NONE : PROT_READ | PROT_WRITE,
-             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) != at(KHDAYS_HEAPS_BASE)) {
+    if ((heaps_on_demand ? hold(at(KHDAYS_HEAPS_BASE), KHDAYS_HEAPS_END - KHDAYS_HEAPS_BASE, 1)
+                         : mmap(at(KHDAYS_HEAPS_BASE), KHDAYS_HEAPS_END - KHDAYS_HEAPS_BASE, PROT_READ | PROT_WRITE,
+                                MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0)) !=
+        at(KHDAYS_HEAPS_BASE)) {
         return fail("the game's heaps", KHDAYS_HEAPS_BASE);
     }
     return 1;
@@ -255,7 +277,7 @@ static int reserve_window(void)
 {
     void *window;
     keep_free(0x01ff0000, 0x0b010000);
-    window = mmap(NULL, WINDOW_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    window = hold(NULL, WINDOW_SIZE, 0);
     if (window == MAP_FAILED) {
         fprintf(stderr, "memory map: no room for the game's memory (0x%zx bytes, %s)\n", WINDOW_SIZE,
                 strerror(errno));
@@ -271,7 +293,12 @@ static int reserve_window(void)
 static int main_ram_file(void)
 {
 #if defined(__FreeBSD__)
+#if defined(KHDAYS_PS5_TITLE)
+    int ps5_memfd_create(const char *name, unsigned flags); /* the title's platform library */
+    int file = ps5_memfd_create("khdays-main-ram", 0);
+#else
     int file = shm_open(SHM_ANON, O_RDWR, 0600);
+#endif
     if (file < 0) {
         /* refused: a file of the port's own folder, without a name once open */
         fprintf(stderr, "memory map: no anonymous memory file (%s), main RAM from a file\n", strerror(errno));
