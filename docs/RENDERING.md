@@ -637,8 +637,8 @@ pixel (the render test's limits, docs/BUILD.md).
 
 ## Mods' graphics
 
-What a mod may replace and how it is named is in `README.md` and
-`RUNTIME_MAP.md`; this is how the port finds and draws it.
+What a mod may replace and how it is named is in the original port's
+[README](https://github.com/Yokimitsuro/khdays-port#readme) and `RUNTIME_MAP.md`; this is how the port finds and draws it.
 
 **Names.** A file's data is read from the ROM as the game's loads read it
 (`runtime/mods/names.cpp`): a packed entry of a "P2" archive (the header

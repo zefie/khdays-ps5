@@ -1,17 +1,20 @@
 # The PS5 port: state and next steps
 
 Status on 2026-12-26: runs on a PS5 (firmware 14.10) as a home screen title, and plays on x86-64 Linux.
-Personal project, not for release. No ROM or game data is in the repository: `data/`, `build/`, `saves/` and
+No ROM or game data is in the repository: `data/`, `build/`, `saves/` and
 `*.nds` are ignored, and data is extracted from the user's own ROM. The compiled program does contain code
 derived from the decompilation.
 
 ## Build
 
+Clone with `git clone --recursive https://github.com/zefie/khdays-ps5.git`, for the decompilation's submodule.
+
     python3 port/tools/build_ps5.py --rom GAME.nds        # both console folders, in build/ps5/
     python3 port/tools/build_ps5.py --linux --rom GAME.nds # build/port/obj-linux/khdays-native, run from the root
     ... --skip-prepare                                     # the sources in build/port/gen-ps5 are already made
 
-Needs `/opt/ps5-payload-sdk` (or `PS5_PAYLOAD_SDK`), clang, cmake and ninja. The SDK must be recent enough for the
+Needs Python 3.11 or later with `pycparser`, `numpy` and `Pillow`, `/opt/ps5-payload-sdk` (or `PS5_PAYLOAD_SDK`),
+clang, cmake and ninja. The SDK must be recent enough for the
 console's firmware (its crt has a firmware table). The first run downloads PacBrew v0.41.1 for `libvulkan.so.1`.
 After editing a driver in `port/third_party/sdl/ps5`, delete `build/port/obj-ps5/_deps/sdl3-src` and
 `sdl3-subbuild`; the build does not notice the edit otherwise.
