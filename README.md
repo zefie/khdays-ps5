@@ -968,14 +968,35 @@ ctest --test-dir build -C Release
 
 ## Credits
 
+This repository adds the PS5 and x86-64 Linux ports. The game running natively is the work of the
+projects it is built on:
+
 - [Yokimitsuro](https://github.com/Yokimitsuro) and the contributors of
-  [`khdays-port`](https://github.com/Yokimitsuro/khdays-port) and
-  [`khdays-decomp`](https://github.com/Yokimitsuro/khdays-decomp): the port and the
-  decompilation this Android version is built on.
+  [`khdays-port`](https://github.com/Yokimitsuro/khdays-port), the original PC port, and
+  [`khdays-decomp`](https://github.com/Yokimitsuro/khdays-decomp), the decompilation it compiles.
+- [sonofskywalker3](https://github.com/sonofskywalker3) and the contributors of
+  [`khdays-358-android`](https://github.com/sonofskywalker3/khdays-358-android), the Android
+  version this repository is forked from.
 - [fildicio](https://github.com/fildicio), who makes the Nintendo Switch port
   [`kh358-nx`](https://github.com/fildicio/kh358-nx): the fix for the game stopping when
   Pete catches Roxas in Agrabah, the faster wide-screen HUD, HD text that stays HD when the
   game reuses a text box, and several crash fixes.
+
+The PS5 version also uses:
+
+- [ps5-payload-dev](https://github.com/ps5-payload-dev), by John Törnblom and contributors: the
+  [payload SDK](https://github.com/ps5-payload-dev/sdk), the
+  [PacBrew packages](https://github.com/ps5-payload-dev/pacbrew-repo), and the
+  [SDL2 backend](https://github.com/ps5-payload-dev/SDL) that the SDL3 video, sound, pad and file
+  drivers here are adapted from.
+- [mihawk-99](https://github.com/mihawk-99)'s
+  [`PS5_Vulkan`](https://github.com/mihawk-99/PS5_Vulkan): the Vulkan driver, startup code and
+  packaging tools of the home screen title.
+- [Mesa](https://www.mesa3d.org/), whose RADV is that Vulkan driver.
+- [`smw-ps5`](https://github.com/thesmokesession-bit/smw-ps5), for the build environment, and
+  [`sm64-ps5`](https://github.com/Rufidj/sm64-ps5), a reference for starting the graphics library.
+
+The other libraries and their licences are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## Relationship to `khdays-decomp`
 
